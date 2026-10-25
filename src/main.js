@@ -19,6 +19,7 @@ import { createKartPhysicsController } from './physics/KartPhysicsController.js'
 import { createWebAudioSynth } from './audio/WebAudioSynth.js';
 import { createGhostKartSystem } from './scene/GhostKartSystem.js';
 import { createNpcOpponentSystem } from './scene/NpcOpponentSystem.js';
+import { createTireEffectsSystem } from './scene/TireEffectsSystem.js';
 
 async function initApp() {
   const container = document.getElementById('canvas-container');
@@ -277,6 +278,56 @@ async function initApp() {
     splineData,
     startFinishArc,
   });
+
+  const tireEffects = createTireEffectsSystem({ scene });
+
+  // Pre-allocated array of car states for zero-GC 60FPS skid marks & tire dust
+  const tireActiveCars = [
+    {
+      id: 'player',
+      position: null,
+      quaternion: null,
+      normal: null,
+      tangent: null,
+      right: null,
+      speed: 0,
+      isDrifting: false,
+      isBraking: false,
+    },
+    {
+      id: 'npc_viper',
+      position: null,
+      quaternion: null,
+      normal: null,
+      tangent: null,
+      right: null,
+      speed: 0,
+      isDrifting: false,
+      isBraking: false,
+    },
+    {
+      id: 'npc_blaze',
+      position: null,
+      quaternion: null,
+      normal: null,
+      tangent: null,
+      right: null,
+      speed: 0,
+      isDrifting: false,
+      isBraking: false,
+    },
+    {
+      id: 'npc_shadow',
+      position: null,
+      quaternion: null,
+      normal: null,
+      tangent: null,
+      right: null,
+      speed: 0,
+      isDrifting: false,
+      isBraking: false,
+    },
+  ];
 
   // Dedicated post-Bokeh scene for 3D Drift & Boost Sparks so airborne sparks
   // flying off the edge of the track in front of distant background walls use
@@ -1406,6 +1457,7 @@ async function initApp() {
     btn.addEventListener('click', () => {
       const sec = Number(btn.dataset.sector);
       physics.teleportToSector(sec);
+      tireEffects.reset();
     });
   });
 
@@ -2268,6 +2320,7 @@ async function initApp() {
     physics.state.raceClockActive = false;
     ghostSystem.startLapRecording();
     opponentSystem.resetToGrid();
+    tireEffects.reset();
 
     f1CountdownState.active = true;
     f1CountdownState.elapsed = 0.0;
@@ -2664,6 +2717,7 @@ async function initApp() {
       hideLapSplit();
       cancelF1StartCountdown();
       opponentSystem.resetToGrid();
+      tireEffects.reset();
     } else if (e.code === 'KeyP') {
       hideWelcomeDialog();
       hideFinishOverlay();
@@ -3006,6 +3060,37 @@ async function initApp() {
     // 2c. Step 60FPS AI NPC Opponent Racers (Overtaking, Racing Lines, Drafting & Wheel Rotation)
     if (opponentSystem) {
       opponentSystem.update(dt, st, f1CountdownState.active, physics.state.raceClockActive);
+    }
+
+    // 2d. Step 60FPS Tire Skid Marks & Micro Dust Particles for all active karts (Player + NPCs)
+    if (tireEffects) {
+      tireActiveCars[0].position = st.position;
+      tireActiveCars[0].quaternion = st.quaternion;
+      tireActiveCars[0].normal = st.normal;
+      tireActiveCars[0].tangent = st.tangent;
+      tireActiveCars[0].right = st.right;
+      tireActiveCars[0].speed = st.speed;
+      tireActiveCars[0].isDrifting = st.isDrifting;
+      tireActiveCars[0].isBraking = st.isBraking;
+
+      if (opponentSystem && opponentSystem.opponents) {
+        for (let i = 0; i < opponentSystem.opponents.length; i++) {
+          const opp = opponentSystem.opponents[i];
+          const slot = tireActiveCars[i + 1];
+          if (slot && opp) {
+            slot.id = opp.profile.id;
+            slot.position = opp.position;
+            slot.quaternion = opp.quaternion;
+            slot.normal = opp.normal;
+            slot.tangent = opp.tangent;
+            slot.right = opp.right;
+            slot.speed = opp.speed;
+            slot.isDrifting = opp.isDrifting;
+            slot.isBraking = opp.isBraking;
+          }
+        }
+      }
+      tireEffects.update(dt, tireActiveCars);
     }
 
     // 3. Update Warm Night-Time Lamp Key Lighting, Under-Track Orange/Purple/Blue LEDs & #1E6BFF Mic Aura

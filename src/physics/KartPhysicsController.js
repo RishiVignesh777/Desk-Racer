@@ -435,6 +435,7 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     state.steerInput = 0.0;
     state.driftAngle = 0.0;
     state.isDrifting = false;
+    state.isBraking = false;
     state.driftDir = 0;
     state.driftChargeTimer = 0.0;
     state.cornerCleanTimer = 0.0;
@@ -452,6 +453,8 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
   function resetToStart() {
     state.victoryCruise = false;
     state.raceFinished = false;
+    state.isBraking = false;
+    state.isDrifting = false;
     state.totalRaceTime = 0.0;
     state.currentLapTime = 0.0;
     state.lapCount = 1;
@@ -706,6 +709,7 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
       const autoAccel = THREE.MathUtils.clamp(speedErr * 4.2, -0.95, 0.48);
       state.speed += (autoAccel + gravitySlopeAccel) * clampedDt;
       state.speed = THREE.MathUtils.clamp(state.speed, 0.0, boostMaxSpeed);
+      state.isBraking = Boolean(autoAccel < -0.32 && state.speed > 0.05);
     } else {
       // Manual mode: NO scripted Cat Helix or Lamp Corkscrew speed caps — player controls their own cornering speed!
       const dynamicManualTopFactor = THREE.MathUtils.clamp(
@@ -727,6 +731,7 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
         if (Math.abs(state.speed) < 0.008) {
           state.speed = 0.0;
         }
+        state.isBraking = false;
       } else {
         const gravitySlopeAccel = -frame.slope * 0.22;
         let engineAccel = 0.0;
@@ -736,9 +741,11 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
             state.speed < -0.01
               ? 1.25 * throttle
               : (state.boostActive > 0 ? 0.36 : manualAccel) * throttle;
+          state.isBraking = Boolean(state.speed < -0.02);
         } else {
           // Pressing S / Down: brake briskly if moving forward, or reverse gently
           engineAccel = state.speed > 0.01 ? 1.35 * throttle : 0.19 * throttle;
+          state.isBraking = Boolean(state.speed > 0.032);
         }
         state.speed += (engineAccel + gravitySlopeAccel) * clampedDt;
         if (state.speed > currentManualMaxSpeed) {
@@ -751,10 +758,16 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
           state.speed = Math.max(-0.12 * state.topSpeedMultiplier, state.speed);
         }
       }
+      if (state.raceFinished && state.speed > 0.04) {
+        state.isBraking = true;
+      }
     }
 
-    if (state.countdownLocked) {
-      state.speed = 0.0;
+    if (state.countdownLocked || Math.abs(state.speed) < 0.015) {
+      state.isBraking = false;
+      if (state.countdownLocked) {
+        state.speed = 0.0;
+      }
     }
 
     const apexFactor = isAiCruise
@@ -848,12 +861,15 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     );
 
     if (!isAiCruise) {
-      // Automatic Cornering Slip & Sparks when steering hard into a curve at speed
-      if (
-        Math.abs(state.steerInput) > 0.35 &&
-        Math.abs(frame.signedCurvature) > 0.30 &&
-        state.speed > 0.11
-      ) {
+      // Automatic Cornering Slip & Sparks when steering hard into a curve at speed,
+      // or trail-braking / flicking the steering while braking
+      const isTrailBraking = keys.backward && Math.abs(turnRight) > 0.1 && state.speed > 0.07;
+      const isHardCornering =
+        Math.abs(state.steerInput) > 0.32 &&
+        Math.abs(frame.signedCurvature) > 0.28 &&
+        state.speed > 0.095;
+
+      if (isHardCornering || isTrailBraking) {
         state.isDrifting = true;
         state.driftDir = Math.sign(turnRight) || Math.sign(state.steerInput) || 1;
         state.driftAngle = THREE.MathUtils.lerp(
