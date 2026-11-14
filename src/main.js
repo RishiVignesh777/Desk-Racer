@@ -876,15 +876,32 @@ async function initApp() {
   );
 
   let camShakeTimer = 0.0;
+  let camShakeDuration = 0.24;
   let camShakeIntensity = 0.0;
+  let driftShakeBlend = 0.0;
+  let wallScrapeShakeBlend = 0.0;
+
+  function resetCameraShake() {
+    camShakeTimer = 0.0;
+    camShakeDuration = 0.24;
+    camShakeIntensity = 0.0;
+    driftShakeBlend = 0.0;
+    wallScrapeShakeBlend = 0.0;
+  }
 
   if (physics.onRailImpact) {
     physics.onRailImpact((severity = 0.7) => {
       if (audioSynth.playRailImpact) {
         audioSynth.playRailImpact(severity);
       }
-      camShakeTimer = 0.18;
-      camShakeIntensity = THREE.MathUtils.clamp(severity, 0.35, 1.0);
+      const clampedSeverity = THREE.MathUtils.clamp(severity, 0.30, 1.0);
+      const currentDecay =
+        camShakeTimer > 0.0 && camShakeDuration > 0.0
+          ? (camShakeTimer / camShakeDuration) * camShakeIntensity
+          : 0.0;
+      camShakeDuration = 0.20 + clampedSeverity * 0.16;
+      camShakeTimer = camShakeDuration;
+      camShakeIntensity = Math.max(currentDecay, clampedSeverity);
     });
   }
 
@@ -975,6 +992,9 @@ async function initApp() {
   const _camDesiredPos = new THREE.Vector3();
   const _camDesiredLook = new THREE.Vector3();
   const _camBlendedUp = new THREE.Vector3();
+  const _camShakenUp = new THREE.Vector3();
+  const _camRightVec = new THREE.Vector3();
+  const _camViewDir = new THREE.Vector3();
 
   // Initialize 1P room & curtain visibility for default Mode 1
   sync1PRoomAndCurtainVisibility(activeCameraMode);
@@ -1191,6 +1211,84 @@ async function initApp() {
       return;
     }
 
+    // Compute subtle multi-frequency camera shake (wall impacts, wall scrape, & cornering drift)
+    let shakeRight = 0.0;
+    let shakeUp = 0.0;
+    let shakeLookRight = 0.0;
+    let shakeLookUp = 0.0;
+    let shakeRoll = 0.0;
+
+    if (!isScreenshotMode && !urlParams.get('carview')) {
+      const absSpeed = Math.abs(st.speed || 0.0);
+      const speedNorm = THREE.MathUtils.clamp(absSpeed / 0.195, 0.0, 1.45);
+
+      // 1. Guardrail impact trauma (punchy initial jolt with quadratic decay)
+      let impactWeight = 0.0;
+      if (camShakeTimer > 0.0 && camShakeDuration > 0.0) {
+        camShakeTimer = Math.max(0.0, camShakeTimer - dt);
+        const normRemain = camShakeTimer / camShakeDuration;
+        impactWeight = normRemain * normRemain * camShakeIntensity;
+      }
+
+      // 2. Continuous guardrail scrape / heavy curb rumble while grinding a track wall
+      const isScrapingWall = Boolean(st.railImpactActive && absSpeed > 0.02);
+      const curbWeight =
+        st.curbRumble > 0.25 && absSpeed > 0.04 ? (st.curbRumble - 0.25) * 0.45 : 0.0;
+      const targetScrape = isScrapingWall ? 0.55 + speedNorm * 0.45 : curbWeight;
+      const scrapeRate = targetScrape > wallScrapeShakeBlend ? 18.0 : 12.0;
+      wallScrapeShakeBlend = THREE.MathUtils.lerp(
+        wallScrapeShakeBlend,
+        targetScrape,
+        1.0 - Math.exp(-scrapeRate * dt)
+      );
+
+      // 3. Subtle drift vibration scaled by speed & turbo boost to heighten sense of speed
+      const isDriftingActive = Boolean(st.isDrifting && absSpeed > 0.035 && !st.countdownLocked);
+      const boostFactor = st.boostActive > 0 ? 1.28 : 1.0;
+      const targetDriftShake = isDriftingActive
+        ? THREE.MathUtils.clamp(0.32 + speedNorm * 0.68, 0.0, 1.35) * boostFactor
+        : 0.0;
+      const driftRate = isDriftingActive ? 9.5 : 11.0;
+      driftShakeBlend = THREE.MathUtils.lerp(
+        driftShakeBlend,
+        targetDriftShake,
+        1.0 - Math.exp(-driftRate * dt)
+      );
+
+      // Multi-frequency organic micro-tremor (non-harmonic frequencies prevent repetitive pulsing)
+      const oscX =
+        Math.sin(elapsedTime * 78.3) * 0.55 +
+        Math.cos(elapsedTime * 131.7) * 0.30 +
+        Math.sin(elapsedTime * 211.1) * 0.15;
+      const oscY =
+        Math.cos(elapsedTime * 89.7) * 0.55 +
+        Math.sin(elapsedTime * 149.3) * 0.30 +
+        Math.cos(elapsedTime * 233.9) * 0.15;
+      const oscLookX =
+        Math.sin(elapsedTime * 64.1 + 1.3) * 0.65 +
+        Math.cos(elapsedTime * 113.9) * 0.35;
+      const oscLookY =
+        Math.cos(elapsedTime * 73.3 + 2.1) * 0.65 +
+        Math.sin(elapsedTime * 127.1) * 0.35;
+      const oscRoll =
+        Math.sin(elapsedTime * 57.9 + 0.7) * 0.70 +
+        Math.cos(elapsedTime * 103.3) * 0.30;
+
+      // Amplitude calibrated to 1:150 micro-scale (kart ~13mm, chase cam ~15.4mm away)
+      const totalPosAmp =
+        0.00095 * impactWeight + 0.00024 * wallScrapeShakeBlend + 0.00020 * driftShakeBlend;
+      const totalLookAmp =
+        0.00075 * impactWeight + 0.00020 * wallScrapeShakeBlend + 0.00022 * driftShakeBlend;
+
+      shakeRight = oscX * totalPosAmp;
+      shakeUp = oscY * totalPosAmp * 0.82;
+      shakeLookRight = oscLookX * totalLookAmp;
+      shakeLookUp = oscLookY * totalLookAmp * 0.75;
+      shakeRoll =
+        oscRoll *
+        (0.016 * impactWeight + 0.0045 * wallScrapeShakeBlend + 0.0038 * driftShakeBlend);
+    }
+
     if (activeCameraMode === 4 || activeCameraMode === 6) {
       // Mode 4 (and alias 6): Smooth Keyboard Helicopter Cam 2 —
       // 1) NEVER loses sight of the car (keeps camera Z >= 0.268m strictly in front of the frontmost
@@ -1228,9 +1326,19 @@ async function initApp() {
       const smoothLook = isScreenshotMode ? 1.0 : 1.0 - Math.exp(-dt * 9.5);
       camCurrentPos.lerp(_camDesiredPos, smoothPos);
       camCurrentLookAt.lerp(_camDesiredLook, smoothLook);
+      _camDesiredPos.copy(camCurrentPos);
+      _camDesiredLook.copy(camCurrentLookAt);
+      if (shakeRight !== 0.0 || shakeUp !== 0.0) {
+        _camViewDir.subVectors(camCurrentLookAt, camCurrentPos).normalize();
+        _camRightVec.crossVectors(_camViewDir, camera.up.set(0, 1, 0)).normalize();
+        _camDesiredPos.addScaledVector(_camRightVec, shakeRight * 3.0);
+        _camDesiredPos.y += shakeUp * 3.0;
+        _camDesiredLook.addScaledVector(_camRightVec, shakeLookRight * 3.0);
+        _camDesiredLook.y += shakeLookUp * 3.0;
+      }
       camera.up.set(0, 1, 0);
-      camera.position.copy(camCurrentPos);
-      camera.lookAt(camCurrentLookAt);
+      camera.position.copy(_camDesiredPos);
+      camera.lookAt(_camDesiredLook);
       return;
     }
 
@@ -1284,16 +1392,6 @@ async function initApp() {
       return;
     }
 
-    // Subtle 1P guardrail impact camera shake (±0.8mm decayed over 0.18s)
-    let shakeRight = 0.0;
-    let shakeUp = 0.0;
-    if (camShakeTimer > 0.0 && !isScreenshotMode) {
-      camShakeTimer = Math.max(0.0, camShakeTimer - dt);
-      const shakeDecay = (camShakeTimer / 0.18) * camShakeIntensity;
-      shakeRight = Math.sin(elapsedTime * 95.0) * 0.0008 * shakeDecay;
-      shakeUp = Math.cos(elapsedTime * 125.0) * 0.0008 * shakeDecay;
-    }
-
     if (activeCameraMode === 1) {
       // 1:150 N-Scale Low Chase Cam (0.38x kart scale, slightly less zoomed in at 15.4mm behind, 7.4mm above,
       // looking 24mm ahead and 3.0mm up with 41.5° FOV)
@@ -1301,16 +1399,20 @@ async function initApp() {
         .copy(st.position)
         .addScaledVector(camForward, -0.0154)
         .addScaledVector(st.normal, 0.0074 + st.hopHeight * 0.38);
-      if (shakeRight !== 0.0 || shakeUp !== 0.0) {
-        _camDesiredPos
-          .addScaledVector(st.right, shakeRight)
-          .addScaledVector(st.normal, shakeUp);
-      }
 
       _camDesiredLook
         .copy(st.position)
         .addScaledVector(camForward, 0.024)
         .addScaledVector(st.normal, 0.0030 + st.hopHeight * 0.22);
+
+      if (shakeRight !== 0.0 || shakeUp !== 0.0 || shakeLookRight !== 0.0 || shakeLookUp !== 0.0) {
+        _camDesiredPos
+          .addScaledVector(st.right, shakeRight)
+          .addScaledVector(st.normal, shakeUp);
+        _camDesiredLook
+          .addScaledVector(st.right, shakeLookRight)
+          .addScaledVector(st.normal, shakeLookUp);
+      }
 
       const smoothUp = isScreenshotMode ? 1.0 : 1.0 - Math.exp(-dt * 16.0);
       _camBlendedUp
@@ -1318,11 +1420,15 @@ async function initApp() {
         .addScaledVector(st.normal, 0.42)
         .normalize();
       camCurrentUp.lerp(_camBlendedUp, smoothUp).normalize();
+      _camShakenUp.copy(camCurrentUp);
+      if (shakeRoll !== 0.0) {
+        _camShakenUp.addScaledVector(st.right, shakeRoll).normalize();
+      }
 
       camCurrentPos.copy(_camDesiredPos);
       camCurrentLookAt.copy(_camDesiredLook);
 
-      camera.up.copy(camCurrentUp);
+      camera.up.copy(_camShakenUp);
       camera.position.copy(_camDesiredPos);
       camera.lookAt(_camDesiredLook);
     } else if (activeCameraMode === 2) {
@@ -1332,23 +1438,30 @@ async function initApp() {
         .copy(st.position)
         .addScaledVector(camForward, 0.0022)
         .addScaledVector(st.normal, 0.0034 + st.hopHeight * 0.38);
-      if (shakeRight !== 0.0 || shakeUp !== 0.0) {
-        _camDesiredPos
-          .addScaledVector(st.right, shakeRight)
-          .addScaledVector(st.normal, shakeUp);
-      }
       _camDesiredLook
         .copy(st.position)
         .addScaledVector(camForward, 0.032)
         .addScaledVector(st.normal, 0.0026);
+      if (shakeRight !== 0.0 || shakeUp !== 0.0 || shakeLookRight !== 0.0 || shakeLookUp !== 0.0) {
+        _camDesiredPos
+          .addScaledVector(st.right, shakeRight * 0.62)
+          .addScaledVector(st.normal, shakeUp * 0.62);
+        _camDesiredLook
+          .addScaledVector(st.right, shakeLookRight * 0.85)
+          .addScaledVector(st.normal, shakeLookUp * 0.85);
+      }
 
       const smoothVisor = isScreenshotMode ? 1.0 : 1.0 - Math.exp(-dt * 24.0);
       camCurrentUp.lerp(st.normal, smoothVisor).normalize();
+      _camShakenUp.copy(camCurrentUp);
+      if (shakeRoll !== 0.0) {
+        _camShakenUp.addScaledVector(st.right, shakeRoll).normalize();
+      }
 
       camCurrentPos.copy(_camDesiredPos);
       camCurrentLookAt.copy(_camDesiredLook);
 
-      camera.up.copy(camCurrentUp);
+      camera.up.copy(_camShakenUp);
       camera.position.copy(_camDesiredPos);
       camera.lookAt(_camDesiredLook);
     } else if (activeCameraMode === 9) {
@@ -1375,9 +1488,19 @@ async function initApp() {
       const smoothLook = isScreenshotMode ? 1.0 : 1.0 - Math.exp(-dt * 7.5);
       camCurrentPos.lerp(_camDesiredPos, smoothPos);
       camCurrentLookAt.lerp(_camDesiredLook, smoothLook);
+      _camDesiredPos.copy(camCurrentPos);
+      _camDesiredLook.copy(camCurrentLookAt);
+      if (shakeRight !== 0.0 || shakeUp !== 0.0) {
+        _camViewDir.subVectors(camCurrentLookAt, camCurrentPos).normalize();
+        _camRightVec.crossVectors(_camViewDir, camera.up.set(0, 1, 0)).normalize();
+        _camDesiredPos.addScaledVector(_camRightVec, shakeRight * 3.0);
+        _camDesiredPos.y += shakeUp * 3.0;
+        _camDesiredLook.addScaledVector(_camRightVec, shakeLookRight * 3.0);
+        _camDesiredLook.y += shakeLookUp * 3.0;
+      }
       camera.up.set(0, 1, 0);
-      camera.position.copy(camCurrentPos);
-      camera.lookAt(camCurrentLookAt);
+      camera.position.copy(_camDesiredPos);
+      camera.lookAt(_camDesiredLook);
     }
   }
 
@@ -1458,6 +1581,7 @@ async function initApp() {
       const sec = Number(btn.dataset.sector);
       physics.teleportToSector(sec);
       tireEffects.reset();
+      resetCameraShake();
     });
   });
 
@@ -2321,6 +2445,7 @@ async function initApp() {
     ghostSystem.startLapRecording();
     opponentSystem.resetToGrid();
     tireEffects.reset();
+    resetCameraShake();
 
     f1CountdownState.active = true;
     f1CountdownState.elapsed = 0.0;
@@ -2718,6 +2843,7 @@ async function initApp() {
       cancelF1StartCountdown();
       opponentSystem.resetToGrid();
       tireEffects.reset();
+      resetCameraShake();
     } else if (e.code === 'KeyP') {
       hideWelcomeDialog();
       hideFinishOverlay();
