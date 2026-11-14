@@ -639,14 +639,29 @@ export function createGhostKartSystem({ scene, splineData }) {
     const samples = [];
     const n = splineSamples.length;
     const lapDuration = 20.85; // ~20.85s reference lap
+    const tan = new THREE.Vector3();
+    const norm = new THREE.Vector3();
+    const left = new THREE.Vector3();
+    const rot = new THREE.Matrix4();
+    const quat = new THREE.Quaternion();
     for (let i = 0; i < n; i++) {
       const frac = i / (n - 1);
       const sp = splineSamples[i];
+      tan.set(sp.tangent[0], sp.tangent[1], sp.tangent[2]).normalize();
+      norm.set(sp.normal[0], sp.normal[1], sp.normal[2]).normalize();
+      left.crossVectors(norm, tan).normalize();
+      norm.crossVectors(tan, left).normalize();
+      rot.makeBasis(left, norm, tan);
+      quat.setFromRotationMatrix(rot);
       samples.push({
         t: Math.round(frac * lapDuration * 1000) / 1000,
         s: sp.arc_length_m,
-        p: [sp.position[0], sp.position[1] + 0.0025, sp.position[2]],
-        q: [0, 0, 0, 1], // Neutral frame
+        p: [
+          sp.position[0] + norm.x * 0.0003,
+          sp.position[1] + norm.y * 0.0003,
+          sp.position[2] + norm.z * 0.0003,
+        ],
+        q: [quat.x, quat.y, quat.z, quat.w],
         steer: 0,
         speed: 0.19,
       });

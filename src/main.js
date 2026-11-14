@@ -806,9 +806,11 @@ async function initApp() {
       glbContainerGroup.add(glbScene);
     });
     tryLoadGlbAsset('kart_1to87.glb', 'kart', (glbScene) => {
+      const ghostClone = glbScene.clone(true);
+      const npcClone = glbScene.clone(true);
       microKart.attachGlbKart(glbScene);
-      ghostSystem.attachGlbKart(glbScene);
-      opponentSystem.attachGlbKart(glbScene);
+      ghostSystem.attachGlbKart(ghostClone);
+      opponentSystem.attachGlbKart(npcClone);
       syncKartScaleForCamera(activeCameraMode);
     });
     tryLoadGlbAsset('room_environment.glb', 'room', (glbScene) => {

@@ -3,8 +3,10 @@ import * as THREE from 'three';
 /**
  * NpcOpponentSystem
  * Manages 3 distinct AI-controlled racing opponents (Viper, Blaze, Shadow)
- * with individual liveries, high-poly 3D models, competitive overtaking AI,
- * drafting mechanics, dynamic racing lines, and real-time race standings.
+ * with individual liveries, high-poly 3D models, right-handed banked 3D spline
+ * poses, realistic suspension/roll/pitch/drift dynamics, 4-wheel contact shadows,
+ * exhaust boost plumes, brake-light flares, competitive overtaking AI, drafting,
+ * and real-time race standings.
  */
 
 export const NPC_RACERS = [
@@ -13,13 +15,13 @@ export const NPC_RACERS = [
     name: 'VIPER',
     number: '7',
     colorName: 'NEON LIME',
-    colorHex: 0x00ff66,
-    accentHex: 0x11161d,
-    glowHex: 0x33ff88,
+    colorHex: 0x00e85c,
+    accentHex: 0x262d38,
+    glowHex: 0x22ff77,
     suitHex: 0x152618,
     helmetHex: 0x00ff66,
-    stripeHex: 0xf5f8fc,
-    rimHex: 0xffaa22, // Racing gold rims
+    stripeHex: 0xf4f7fb,
+    rimHex: 0xf0be3c, // Racing gold rims
     topSpeedMult: 1.04,
     accelMult: 1.04,
     corneringSkill: 0.96,
@@ -33,13 +35,13 @@ export const NPC_RACERS = [
     name: 'BLAZE',
     number: '23',
     colorName: 'SUNSET ORANGE',
-    colorHex: 0xff4d00,
-    accentHex: 0xffbe0b,
-    glowHex: 0xff7b00,
+    colorHex: 0xff5200,
+    accentHex: 0x2e2420,
+    glowHex: 0xff8400,
     suitHex: 0x2e1810,
-    helmetHex: 0xff8800,
-    stripeHex: 0xfff0c2,
-    rimHex: 0xdde4ed, // Polished chrome rims
+    helmetHex: 0xff941a,
+    stripeHex: 0xfff3d1,
+    rimHex: 0xdce4f0, // Polished chrome rims
     topSpeedMult: 1.06,
     accelMult: 0.98,
     corneringSkill: 0.90,
@@ -53,13 +55,13 @@ export const NPC_RACERS = [
     name: 'SHADOW',
     number: '99',
     colorName: 'COBALT PURPLE',
-    colorHex: 0x2944ff,
-    accentHex: 0x9b2aff,
-    glowHex: 0x6e52ff,
-    suitHex: 0x14162e,
-    helmetHex: 0x7b2cbf,
-    stripeHex: 0xe2d4ff,
-    rimHex: 0x444d5c, // Anodized gunmetal rims
+    colorHex: 0x3b4cff,
+    accentHex: 0x27233a,
+    glowHex: 0x7b5cff,
+    suitHex: 0x161830,
+    helmetHex: 0x8b46ff,
+    stripeHex: 0xede6ff,
+    rimHex: 0xb8c4d8, // Anodized titanium-silver rims
     topSpeedMult: 1.02,
     accelMult: 1.06,
     corneringSkill: 0.95,
@@ -69,6 +71,108 @@ export const NPC_RACERS = [
     gridCol: 1, // Mid-Right
   },
 ];
+
+function attachReadabilityRimShader(mat, cacheKey, minFloorStrength, topFillStrength, rimStrength) {
+  mat.customProgramCacheKey = () => cacheKey;
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `
+      vec3 kViewDir = normalize( vViewPosition );
+      float kNdotV = clamp( abs( dot( normal, kViewDir ) ), 0.0, 1.0 );
+      float kGrazing = pow( 1.0 - kNdotV, 2.15 );
+      float kTopFill = clamp( normal.y * 0.65 + normal.z * 0.35, 0.0, 1.0 );
+      vec3 minFloorRgb = diffuseColor.rgb * (${minFloorStrength.toFixed(3)} + ${topFillStrength.toFixed(3)} * kTopFill);
+      vec3 rimHighlightRgb = mix(diffuseColor.rgb, vec3(1.0, 0.97, 0.92), 0.48) * (kGrazing * ${rimStrength.toFixed(3)});
+      gl_FragColor.rgb = max(gl_FragColor.rgb, minFloorRgb) + rimHighlightRgb * (0.45 + 0.55 * kTopFill);
+      #include <dithering_fragment>
+      `
+    );
+  };
+}
+
+function createExhaustFlameMaterial(pipePhase) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0.0 },
+      uIntensity: { value: 1.0 },
+      uPhase: { value: pipePhase },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uPhase;
+      varying float vPlumeU;
+      varying float vRadialR;
+      varying vec3 vLocalPos;
+      varying vec3 vViewNormal;
+      varying vec3 vViewPos;
+      void main() {
+        float u = clamp(-position.z / 0.0052, 0.0, 1.0);
+        vPlumeU = u;
+        vRadialR = clamp(length(position.xy) / 0.00078, 0.0, 1.0);
+        vLocalPos = position;
+
+        float flutter = u * u * 0.00022;
+        vec3 displaced = position;
+        displaced.x += sin(u * 18.0 - uTime * 48.0 + uPhase) * flutter;
+        displaced.y += cos(u * 15.0 - uTime * 42.0 + uPhase * 1.7) * flutter * 0.85;
+
+        vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+        vViewPos = -mvPos.xyz;
+        vViewNormal = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform float uPhase;
+      varying float vPlumeU;
+      varying float vRadialR;
+      varying vec3 vLocalPos;
+      varying vec3 vViewNormal;
+      varying vec3 vViewPos;
+      void main() {
+        float u = clamp(vPlumeU, 0.0, 1.0);
+        vec3 viewDir = normalize(vViewPos);
+        float ndotv = abs(dot(normalize(vViewNormal), viewDir));
+        float viewWeight = 0.58 + 0.42 * sqrt(clamp(ndotv, 0.0, 1.0));
+        float radialCore = exp(-vRadialR * vRadialR * (2.1 + u * 2.4));
+        float radialMask = radialCore * viewWeight;
+
+        float angle = atan(vLocalPos.y, vLocalPos.x);
+        float turb1 = sin(u * 22.0 - uTime * 56.0 + angle * 2.0 + uPhase);
+        float turb2 = cos(u * 35.0 - uTime * 74.0 - angle * 3.0 + uPhase * 1.3);
+        float turbulence = 0.82 + 0.18 * (turb1 * 0.6 + turb2 * 0.4);
+
+        float machWave = max(0.0, cos(u * 15.5 - uTime * 34.0 + uPhase * 0.5));
+        float machDiamond = pow(machWave, 3.2) * smoothstep(0.85, 0.04, u) * exp(-vRadialR * vRadialR * 3.6);
+
+        float tipCut = clamp(1.0 - u + (turb1 * 0.11 + turb2 * 0.07) * u, 0.0, 1.0);
+        float axialEnv = (0.35 + 0.65 * smoothstep(0.0, 0.08, u)) * pow(tipCut, 1.45);
+
+        vec3 butaneBlue = vec3(0.32, 0.76, 1.35);
+        vec3 whiteHot = vec3(1.55, 1.38, 0.96);
+        vec3 goldenAmber = vec3(1.45, 0.68, 0.12);
+        vec3 fieryCrimson = vec3(1.25, 0.22, 0.02);
+
+        vec3 baseCol = mix(butaneBlue, goldenAmber, smoothstep(0.04, 0.34, u));
+        baseCol = mix(baseCol, fieryCrimson, smoothstep(0.38, 0.86, u));
+        float coreHotness = clamp(radialCore * (1.0 - u * 0.52) + machDiamond * 0.90, 0.0, 1.0);
+        vec3 flameRgb = mix(baseCol, whiteHot, pow(coreHotness, 1.35));
+
+        float alpha = clamp(axialEnv * radialMask * turbulence * uIntensity * 1.45, 0.0, 1.0);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(flameRgb * alpha * 1.35, alpha);
+      }
+    `,
+  });
+}
 
 export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
   const totalLength = splineData.total_length_m || 3.8371;
@@ -83,27 +187,83 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
   const _tangent = new THREE.Vector3();
   const _normal = new THREE.Vector3();
   const _right = new THREE.Vector3();
+  const _left = new THREE.Vector3();
   const _pos = new THREE.Vector3();
   const _rotMat = new THREE.Matrix4();
   const _baseQuat = new THREE.Quaternion();
   const _yawQuat = new THREE.Quaternion();
-  const _kartForward = new THREE.Vector3();
 
-  // Create soft contact shadow canvas
+  // Shared multi-layered 4-wheel + under-chassis contact shadow texture (matches MicroKartBuilder)
   const shadowCanvas = document.createElement('canvas');
-  shadowCanvas.width = 128;
-  shadowCanvas.height = 128;
+  shadowCanvas.width = 256;
+  shadowCanvas.height = 256;
   const sCtx = shadowCanvas.getContext('2d');
-  const penumbraGrad = sCtx.createRadialGradient(64, 64, 6, 64, 64, 56);
-  penumbraGrad.addColorStop(0.0, 'rgba(2, 2, 5, 0.90)');
-  penumbraGrad.addColorStop(0.5, 'rgba(3, 3, 7, 0.65)');
-  penumbraGrad.addColorStop(0.8, 'rgba(5, 5, 10, 0.25)');
+  sCtx.clearRect(0, 0, 256, 256);
+
+  // 1. Wide ambient-occlusion penumbra across the entire kart footprint
+  sCtx.save();
+  sCtx.translate(128, 128);
+  sCtx.scale(0.86, 1.08);
+  const penumbraGrad = sCtx.createRadialGradient(0, 0, 14, 0, 0, 112);
+  penumbraGrad.addColorStop(0.0, 'rgba(2, 2, 5, 0.92)');
+  penumbraGrad.addColorStop(0.48, 'rgba(3, 3, 7, 0.76)');
+  penumbraGrad.addColorStop(0.76, 'rgba(5, 5, 10, 0.34)');
   penumbraGrad.addColorStop(1.0, 'rgba(6, 6, 12, 0.0)');
   sCtx.fillStyle = penumbraGrad;
   sCtx.beginPath();
-  sCtx.arc(64, 64, 56, 0, Math.PI * 2);
+  sCtx.arc(0, 0, 112, 0, Math.PI * 2);
   sCtx.fill();
+  sCtx.restore();
+
+  // 2. Deep under-chassis floorpan, nose splitter & rear diffuser umbra core
+  sCtx.save();
+  sCtx.translate(128, 128);
+  sCtx.scale(0.58, 0.92);
+  const coreGrad = sCtx.createRadialGradient(0, 0, 10, 0, 0, 96);
+  coreGrad.addColorStop(0.0, 'rgba(1, 1, 3, 0.96)');
+  coreGrad.addColorStop(0.62, 'rgba(2, 2, 5, 0.88)');
+  coreGrad.addColorStop(0.88, 'rgba(4, 4, 8, 0.38)');
+  coreGrad.addColorStop(1.0, 'rgba(4, 4, 8, 0.0)');
+  sCtx.fillStyle = coreGrad;
+  sCtx.beginPath();
+  sCtx.arc(0, 0, 96, 0, Math.PI * 2);
+  sCtx.fill();
+  sCtx.restore();
+
+  // 3. Four dark elliptical wheel-contact shadow blobs at (±0.28, ±0.22/0.23) in UV space
+  for (const [wx, wz] of [
+    [-0.28, -0.22],
+    [+0.28, -0.22],
+    [-0.28, +0.23],
+    [+0.28, +0.23],
+  ]) {
+    const cx = 128 + wx * 256;
+    const cy = 128 + wz * 256;
+    sCtx.save();
+    sCtx.translate(cx, cy);
+    sCtx.scale(0.82, 1.28);
+    const wGrad = sCtx.createRadialGradient(0, 0, 4, 0, 0, 34);
+    wGrad.addColorStop(0.0, 'rgba(1, 1, 3, 0.95)');
+    wGrad.addColorStop(0.55, 'rgba(2, 2, 5, 0.72)');
+    wGrad.addColorStop(1.0, 'rgba(4, 4, 8, 0.0)');
+    sCtx.fillStyle = wGrad;
+    sCtx.beginPath();
+    sCtx.arc(0, 0, 34, 0, Math.PI * 2);
+    sCtx.fill();
+    sCtx.restore();
+  }
   const shadowTex = new THREE.CanvasTexture(shadowCanvas);
+
+  // Shared exhaust flame geometry across NPCs
+  const outerConeGeo = new THREE.CylinderGeometry(0.00072, 0.00022, 0.0052, 14, 6, true);
+  outerConeGeo.rotateX(Math.PI / 2);
+  outerConeGeo.translate(0, 0, -0.0026);
+  const innerCoreGeo = new THREE.CylinderGeometry(0.00046, 0.00012, 0.0040, 12, 4, true);
+  innerCoreGeo.rotateX(Math.PI / 2);
+  innerCoreGeo.translate(0, 0, -0.0020);
+  const nozzleDiscGeo = new THREE.CircleGeometry(0.00074, 14);
+  nozzleDiscGeo.rotateY(Math.PI);
+  nozzleDiscGeo.translate(0, 0, -0.00025);
 
   function sampleTrackAtS(s) {
     const sNorm = ((s % totalLength) + totalLength) % totalLength;
@@ -175,85 +335,112 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
     opponentsRoot.add(root);
 
     const chassis = new THREE.Group();
+    chassis.name = `NpcChassis_${profile.name}`;
     root.add(chassis);
 
-    // Livery materials
+    // Livery PBR materials with readability rim shaders matching player kart
     const bodyMat = new THREE.MeshStandardMaterial({
       color: profile.colorHex,
-      roughness: 0.18,
-      metalness: 0.42,
+      roughness: 0.20,
+      metalness: 0.46,
+      envMapIntensity: 1.32,
       emissive: profile.glowHex,
-      emissiveIntensity: 0.08,
+      emissiveIntensity: 0.06,
     });
+    attachReadabilityRimShader(bodyMat, `npc_body_rim_${profile.id}`, 0.28, 0.34, 0.26);
 
     const stripeMat = new THREE.MeshStandardMaterial({
       color: profile.stripeHex,
-      roughness: 0.22,
-      metalness: 0.15,
+      roughness: 0.20,
+      metalness: 0.10,
+      envMapIntensity: 0.95,
+      emissive: 0x181c24,
+      emissiveIntensity: 0.10,
     });
+    attachReadabilityRimShader(stripeMat, `npc_stripe_rim_${profile.id}`, 0.22, 0.28, 0.18);
 
     const carbonMat = new THREE.MeshStandardMaterial({
       color: profile.accentHex,
-      roughness: 0.38,
-      metalness: 0.50,
+      roughness: 0.28,
+      metalness: 0.56,
+      envMapIntensity: 1.25,
     });
+    attachReadabilityRimShader(carbonMat, `npc_carbon_rim_${profile.id}`, 0.26, 0.34, 0.28);
 
     const rimMat = new THREE.MeshStandardMaterial({
       color: profile.rimHex,
       roughness: 0.22,
-      metalness: 0.88,
+      metalness: 0.84,
+      envMapIntensity: 1.15,
     });
+    attachReadabilityRimShader(rimMat, `npc_rim_rim_${profile.id}`, 0.22, 0.28, 0.24);
+
+    const suitMat = new THREE.MeshStandardMaterial({
+      color: profile.suitHex,
+      roughness: 0.48,
+      metalness: 0.12,
+      envMapIntensity: 0.85,
+    });
+    attachReadabilityRimShader(suitMat, `npc_suit_rim_${profile.id}`, 0.20, 0.24, 0.16);
 
     const tireMat = new THREE.MeshStandardMaterial({
-      color: 0x14161a,
-      roughness: 0.82,
-      metalness: 0.04,
+      color: 0x16191e,
+      roughness: 0.72,
+      metalness: 0.06,
+      envMapIntensity: 0.65,
     });
+    attachReadabilityRimShader(tireMat, `npc_tire_rim_${profile.id}`, 0.14, 0.18, 0.14);
 
     const helmetMat = new THREE.MeshStandardMaterial({
       color: profile.helmetHex,
-      roughness: 0.20,
-      metalness: 0.30,
+      roughness: 0.18,
+      metalness: 0.25,
+      envMapIntensity: 1.05,
     });
+    attachReadabilityRimShader(helmetMat, `npc_helmet_rim_${profile.id}`, 0.22, 0.28, 0.20);
 
     const visorMat = new THREE.MeshStandardMaterial({
-      color: 0x05070a,
+      color: 0x050608,
       roughness: 0.12,
-      metalness: 0.85,
+      metalness: 0.10,
+      envMapIntensity: 0.22,
     });
 
     const headlightMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0xfff6e0,
-      emissiveIntensity: 1.8,
-      roughness: 0.1,
+      emissive: 0xfff4d8,
+      emissiveIntensity: 2.2,
+      roughness: 0.08,
     });
 
     const taillightMat = new THREE.MeshStandardMaterial({
-      color: 0xff0018,
-      emissive: 0xff0024,
-      emissiveIntensity: 1.6,
-      roughness: 0.1,
+      color: 0xff0014,
+      emissive: 0xff0020,
+      emissiveIntensity: 1.4,
+      roughness: 0.08,
+      toneMapped: false,
     });
 
-    // Shadow decal
+    // Multi-layered 4-wheel + chassis contact shadow anchored to `root` (stays planted on track while chassis rolls/hops!)
     const shadowQuad = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.0175, 0.024),
+      new THREE.PlaneGeometry(0.0175, 0.0240),
       new THREE.MeshBasicMaterial({
         map: shadowTex,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.94,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -7,
-        polygonOffsetUnits: -7,
+        polygonOffsetFactor: -8,
+        polygonOffsetUnits: -8,
       })
     );
     shadowQuad.rotation.x = -Math.PI / 2;
     shadowQuad.position.set(0, 0.00072, -0.0002);
+    shadowQuad.castShadow = false;
+    shadowQuad.receiveShadow = false;
     root.add(shadowQuad);
 
-    // Procedural parts tracking
+    // Procedural parts tracking (used before GLB attaches or as fallback)
     const proceduralParts = [];
     const wheelMeshes = [];
     const frontPivots = [];
@@ -264,60 +451,104 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
     chassis.add(floorPan);
     proceduralParts.push(floorPan);
 
-    // Nose cone
-    const noseCone = new THREE.Mesh(new THREE.BoxGeometry(0.0086, 0.0021, 0.0044), bodyMat);
-    noseCone.position.set(0, 0.0024, 0.0076);
+    // Sloped front nose cone
+    const noseCone = new THREE.Mesh(new THREE.BoxGeometry(0.0086, 0.0021, 0.0046), bodyMat);
+    noseCone.position.set(0, 0.0023, 0.0068);
+    noseCone.rotation.x = 0.22;
     chassis.add(noseCone);
     proceduralParts.push(noseCone);
 
-    // Nose central stripe
-    const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.0022, 0.0045), stripeMat);
-    noseStripe.position.set(0, 0.00245, 0.0076);
+    // Nose central stripe / number plate
+    const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.0004, 0.0030), stripeMat);
+    noseStripe.position.set(0, 0.0033, 0.0066);
+    noseStripe.rotation.x = 0.22;
     chassis.add(noseStripe);
     proceduralParts.push(noseStripe);
 
     // Side pods
-    const podL = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.0022, 0.0092), bodyMat);
-    podL.position.set(-0.0045, 0.0022, 0.0002);
+    const podL = new THREE.Mesh(new THREE.BoxGeometry(0.0024, 0.0024, 0.0076), bodyMat);
+    podL.position.set(-0.0044, 0.0024, -0.0004);
     const podR = podL.clone();
-    podR.position.x = 0.0045;
+    podR.position.x = 0.0044;
     chassis.add(podL, podR);
     proceduralParts.push(podL, podR);
 
     // Rear wing
-    const rearWing = new THREE.Mesh(new THREE.BoxGeometry(0.0118, 0.0007, 0.0034), bodyMat);
-    rearWing.position.set(0, 0.0056, -0.0084);
-    const wingStripe = new THREE.Mesh(new THREE.BoxGeometry(0.0119, 0.0008, 0.0008), stripeMat);
-    wingStripe.position.set(0, 0.0056, -0.0074);
+    const rearWing = new THREE.Mesh(new THREE.BoxGeometry(0.0108, 0.0007, 0.0026), carbonMat);
+    rearWing.position.set(0, 0.0066, -0.0078);
+    rearWing.rotation.x = -0.18;
+    const wingStripe = new THREE.Mesh(new THREE.BoxGeometry(0.0109, 0.00075, 0.0007), stripeMat);
+    wingStripe.position.set(0, 0.0068, -0.0085);
+    wingStripe.rotation.x = -0.18;
     chassis.add(rearWing, wingStripe);
     proceduralParts.push(rearWing, wingStripe);
 
-    // Driver helmet
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.0023, 14, 12), helmetMat);
-    helmet.position.set(0, 0.0053, -0.001);
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.0026, 0.0013, 0.0014), visorMat);
-    visor.position.set(0, 0.0054, 0.0011);
-    chassis.add(helmet, visor);
-    proceduralParts.push(helmet, visor);
+    // Driver seat, torso, helmet & visor
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.0042, 0.0040, 0.0036), carbonMat);
+    seat.position.set(0, 0.0034, -0.0015);
+    seat.rotation.x = -0.22;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.0036, 0.0026), suitMat);
+    torso.position.set(0, 0.0046, -0.0008);
+    torso.rotation.x = 0.14;
+    const driverHead = new THREE.Group();
+    driverHead.position.set(0, 0.0076, -0.0004);
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.00215, 16, 14), helmetMat);
+    helmet.scale.set(0.95, 1.0, 1.08);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.0025, 0.0011, 0.0014), visorMat);
+    visor.position.set(0, 0.0001, 0.0015);
+    driverHead.add(helmet, visor);
+    chassis.add(seat, torso, driverHead);
+    proceduralParts.push(seat, torso, driverHead);
+
+    // Twin chrome exhaust pipes & animated boost flame plumes (kept visible with GLB!)
+    const flameCones = [];
+    for (let i = 0; i < 2; i++) {
+      const ex = i === 0 ? -0.00108 : 0.00108;
+      const pipe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.00056, 0.00062, 0.0032, 12),
+        rimMat
+      );
+      pipe.rotation.x = Math.PI / 2 + 0.12;
+      pipe.position.set(ex, 0.00215, -0.0076);
+      chassis.add(pipe);
+      proceduralParts.push(pipe);
+
+      const plumeGroup = new THREE.Group();
+      plumeGroup.position.set(ex, 0.00208, -0.00895);
+      plumeGroup.rotation.x = 0.18;
+      plumeGroup.visible = false;
+
+      const jetMat = createExhaustFlameMaterial(i * 2.15 + index * 1.1);
+      for (const geo of [outerConeGeo, innerCoreGeo, nozzleDiscGeo]) {
+        const m = new THREE.Mesh(geo, jetMat);
+        m.frustumCulled = false;
+        plumeGroup.add(m);
+      }
+      plumeGroup.userData.jetMat = jetMat;
+      plumeGroup.userData.pipeIndex = i;
+      chassis.add(plumeGroup);
+      flameCones.push(plumeGroup);
+    }
 
     // Wheels
-    const tireGeo = new THREE.CylinderGeometry(0.0022, 0.0022, 0.0018, 14);
-    tireGeo.rotateZ(Math.PI / 2);
-    const rimGeo = new THREE.CylinderGeometry(0.0014, 0.0014, 0.00185, 12);
-    rimGeo.rotateZ(Math.PI / 2);
-
-    function createWheel() {
+    function createWheel(isRear = false) {
+      const wRadius = isRear ? 0.00215 : 0.00185;
+      const wWidth = isRear ? 0.0022 : 0.0017;
       const g = new THREE.Group();
-      const t = new THREE.Mesh(tireGeo, tireMat);
-      const r = new THREE.Mesh(rimGeo, rimMat);
+      const tGeo = new THREE.CylinderGeometry(wRadius, wRadius, wWidth, 16);
+      tGeo.rotateZ(Math.PI / 2);
+      const rGeo = new THREE.CylinderGeometry(wRadius * 0.62, wRadius * 0.62, wWidth * 1.04, 12);
+      rGeo.rotateZ(Math.PI / 2);
+      const t = new THREE.Mesh(tGeo, tireMat);
+      const r = new THREE.Mesh(rGeo, rimMat);
       g.add(t, r);
       return g;
     }
 
     // Front Left Pivot & Wheel
     const flPivot = new THREE.Group();
-    flPivot.position.set(-0.0056, 0.0022, 0.0055);
-    const flW = createWheel();
+    flPivot.position.set(-0.0056, 0.00185, 0.0054);
+    const flW = createWheel(false);
     flPivot.add(flW);
     chassis.add(flPivot);
     frontPivots.push(flPivot);
@@ -326,8 +557,8 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
 
     // Front Right Pivot & Wheel
     const frPivot = new THREE.Group();
-    frPivot.position.set(0.0056, 0.0022, 0.0055);
-    const frW = createWheel();
+    frPivot.position.set(0.0056, 0.00185, 0.0054);
+    const frW = createWheel(false);
     frPivot.add(frW);
     chassis.add(frPivot);
     frontPivots.push(frPivot);
@@ -335,22 +566,22 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
     proceduralParts.push(frPivot);
 
     // Rear Left Wheel
-    const rlW = createWheel();
-    rlW.position.set(-0.0058, 0.0024, -0.0055);
+    const rlW = createWheel(true);
+    rlW.position.set(-0.0059, 0.00215, -0.0054);
     chassis.add(rlW);
     wheelMeshes.push(rlW);
     proceduralParts.push(rlW);
 
     // Rear Right Wheel
-    const rrW = createWheel();
-    rrW.position.set(0.0058, 0.0024, -0.0055);
+    const rrW = createWheel(true);
+    rrW.position.set(0.0059, 0.00215, -0.0054);
     chassis.add(rrW);
     wheelMeshes.push(rrW);
     proceduralParts.push(rrW);
 
     // Headlights
-    const hlL = new THREE.Mesh(new THREE.SphereGeometry(0.0008, 8, 8), headlightMat);
-    hlL.position.set(-0.0032, 0.0028, 0.0096);
+    const hlL = new THREE.Mesh(new THREE.SphereGeometry(0.00075, 8, 8), headlightMat);
+    hlL.position.set(-0.0032, 0.0027, 0.0092);
     const hlR = hlL.clone();
     hlR.position.x = 0.0032;
     chassis.add(hlL, hlR);
@@ -358,13 +589,11 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
 
     // Taillight
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.0035, 0.0008, 0.0006), taillightMat);
-    tl.position.set(0, 0.0032, -0.0094);
+    tl.position.set(0, 0.0028, -0.0090);
     chassis.add(tl);
     proceduralParts.push(tl);
 
     // Staggered grid starting position
-    // Row 1: Left = Viper (-0.016m, -0.0035m), Right = Player (-0.025m, +0.0035m)
-    // Row 2: Left = Blaze (-0.034m, -0.0035m), Right = Shadow (-0.043m, +0.0035m)
     let gridOffsetS = 0.0;
     let gridLateral = 0.0;
     if (index === 0) {
@@ -384,6 +613,9 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       profile,
       root,
       chassis,
+      shadowQuad,
+      driverHead,
+      flameCones,
       wheelMeshes,
       frontPivots,
       proceduralParts,
@@ -392,7 +624,12 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
         stripe: stripeMat,
         carbon: carbonMat,
         rim: rimMat,
+        suit: suitMat,
+        tire: tireMat,
         helmet: helmetMat,
+        visor: visorMat,
+        headlight: headlightMat,
+        taillight: taillightMat,
       },
       // Live Physics & AI State
       s: initS,
@@ -408,7 +645,11 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       boostActive: 0.0,
       boostCharge: 0.25,
       isDrifting: false,
+      isBraking: false,
       driftAngle: 0.0,
+      bodyRoll: 0.0,
+      bodyPitch: 0.0,
+      curbRumble: 0.0,
       isDrafting: false,
       lapCount: 1,
       currentLapTime: 0.0,
@@ -429,50 +670,103 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
   function attachGlbKart(glbScene) {
     if (!glbScene) return;
 
+    function resolveNpcMaterial(mat, nodeName, opp) {
+      if (!mat) return mat;
+      const mName = (mat.name || '').toLowerCase();
+      const nName = (nodeName || '').toLowerCase();
+
+      if (mName.includes('visor') || nName.includes('visor')) {
+        return opp.materials.visor;
+      }
+      if (mName.includes('headlight') || nName.includes('headlight')) {
+        return opp.materials.headlight;
+      }
+      if (mName.includes('rainlight') || mName.includes('taillight') || nName.includes('tail')) {
+        return opp.materials.taillight;
+      }
+      if (mName.includes('tire') || mName.includes('rubber')) {
+        return opp.materials.tire;
+      }
+      if (mName.includes('helmet')) {
+        return opp.materials.helmet;
+      }
+      if (mName.includes('suit')) {
+        return opp.materials.suit;
+      }
+      if (mName.includes('white') || mName.includes('stripe')) {
+        return opp.materials.stripe;
+      }
+      if (mName.includes('red') || mName.includes('crimson') || mName.includes('body')) {
+        return opp.materials.body;
+      }
+      if (mName.includes('gold') || mName.includes('rim') || mName.includes('chrome')) {
+        return opp.materials.rim;
+      }
+      if (mName.includes('carbon') || mName.includes('frame') || mName.includes('gunmetal')) {
+        return opp.materials.carbon;
+      }
+      return opp.materials.carbon;
+    }
+
     for (const opp of opponents) {
-      // Hide procedural parts
+      // Hide procedural fallback parts (exhaust flames & contact shadow remain active)
       for (const p of opp.proceduralParts) {
         if (p) p.visible = false;
       }
 
       const cloned = glbScene.clone(true);
       cloned.name = `NpcGlb_${opp.profile.name}`;
+      cloned.position.set(0, 0, 0);
+      cloned.rotation.set(0, 0, 0);
 
       const newWheels = [];
-      const newFrontWheels = [];
+      const rawFrontWheels = [];
 
       cloned.traverse((child) => {
         if (child.isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
+          // Disable directional shadow-map self-shadowing on 5mm mesh to avoid texel acne;
+          // 4-wheel contact shadowQuad renders crisp ground contact occlusion instead.
+          child.castShadow = false;
+          child.receiveShadow = false;
+          if (child.geometry && !child.geometry.attributes.normal) {
+            child.geometry.computeVertexNormals();
+          }
 
-          const mName = (child.material?.name || '').toLowerCase();
-          const nName = (child.name || '').toLowerCase();
-
-          if (mName.includes('helmet') || nName.includes('helmet')) {
-            child.material = opp.materials.helmet;
-          } else if (mName.includes('red') || mName.includes('crimson') || mName.includes('body')) {
-            child.material = opp.materials.body;
-          } else if (mName.includes('white') || mName.includes('stripe')) {
-            child.material = opp.materials.stripe;
-          } else if (mName.includes('gold') || mName.includes('rim')) {
-            child.material = opp.materials.rim;
-          } else if (mName.includes('carbon') || mName.includes('frame') || mName.includes('gunmetal')) {
-            child.material = opp.materials.carbon;
+          if (Array.isArray(child.material)) {
+            child.material = child.material.map((m) => resolveNpcMaterial(m, child.name, opp));
+          } else {
+            child.material = resolveNpcMaterial(child.material, child.name, opp);
           }
         }
 
         if (child.name === 'Wheel_FL' || child.name === 'Wheel_FR') {
-          newFrontWheels.push(child);
+          rawFrontWheels.push(child);
           newWheels.push(child);
         } else if (child.name === 'Wheel_RL' || child.name === 'Wheel_RR') {
           newWheels.push(child);
         }
       });
 
+      // Wrap each front GLB wheel in a clean Y-axis steer pivot so steering (Y)
+      // and rolling spin (X) never wobble on shared Euler axes
+      const newFrontPivots = [];
+      for (const fw of rawFrontWheels) {
+        if (fw.parent) {
+          const steerPivot = new THREE.Group();
+          steerPivot.name = `${fw.name}_SteerPivot`;
+          steerPivot.position.copy(fw.position);
+          fw.parent.add(steerPivot);
+          fw.position.set(0, 0, 0);
+          steerPivot.add(fw);
+          newFrontPivots.push(steerPivot);
+        } else {
+          newFrontPivots.push(fw);
+        }
+      }
+
       opp.chassis.add(cloned);
       if (newWheels.length > 0) opp.wheelMeshes = newWheels;
-      if (newFrontWheels.length > 0) opp.frontPivots = newFrontWheels;
+      if (newFrontPivots.length > 0) opp.frontPivots = newFrontPivots;
     }
   }
 
@@ -494,6 +788,9 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       opp.isDrifting = false;
       opp.isBraking = false;
       opp.driftAngle = 0.0;
+      opp.bodyRoll = 0.0;
+      opp.bodyPitch = 0.0;
+      opp.curbRumble = 0.0;
       opp.isDrafting = false;
       opp.lapCount = 1;
       opp.currentLapTime = 0.0;
@@ -502,6 +799,13 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       opp.finished = false;
       opp.finishTotalTime = null;
       opp.launchBoostGiven = false;
+
+      opp.chassis.position.set(0, 0, 0);
+      opp.chassis.rotation.set(0, 0, 0);
+      for (const plume of opp.flameCones) {
+        plume.visible = false;
+      }
+      opp.materials.taillight.emissiveIntensity = 1.4;
 
       // Update 3D pose on the starting grid
       syncOpponentPose(opp);
@@ -514,17 +818,25 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
     opp.normal.copy(frame.normal);
     opp.right.copy(frame.right);
 
-    // Apply lateral offset along track normal and right
+    // Subtle curb rumble height ripple when cutting across FIA red/white curbs
+    const rumbleLift =
+      opp.curbRumble > 0
+        ? Math.abs(Math.sin(opp.s * 620.0)) * 0.00024 * opp.curbRumble
+        : 0.0;
+
+    // Grounded 3D track clearance matching Player Kart (0.3mm normal offset)
     opp.position
       .copy(frame.position)
       .addScaledVector(frame.right, opp.lateralOffset)
-      .addScaledVector(frame.normal, 0.0028);
+      .addScaledVector(frame.normal, 0.0003 + rumbleLift);
 
-    // Calculate orientation with steering/heading yaw
-    _rotMat.makeBasis(frame.right, frame.normal, frame.tangent);
+    // True Right-Handed orthonormal basis: +X = left = normal x tangent, +Y = normal, +Z = tangent (det = +1)
+    _left.crossVectors(frame.normal, frame.tangent).normalize();
+    _rotMat.makeBasis(_left, frame.normal, frame.tangent);
     _baseQuat.setFromRotationMatrix(_rotMat);
     _yawQuat.setFromAxisAngle(frame.normal, opp.headingYaw);
-    opp.quaternion.multiplyQuaternions(_baseQuat, _yawQuat);
+    // Pre-multiply world-normal yaw onto track basis (identical to KartPhysicsController)
+    opp.quaternion.multiplyQuaternions(_yawQuat, _baseQuat);
 
     opp.root.position.copy(opp.position);
     opp.root.quaternion.copy(opp.quaternion);
@@ -538,6 +850,7 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
   // ---------------------------------------------------------------------------
   function update(dt, playerSt, isCountdownLocked, isRaceClockActive) {
     const clampedDt = Math.min(dt, 0.05);
+    const nowSec = performance.now() * 0.001;
 
     // Collect all 4 racers' live positions for competitive overtaking / drafting
     const allRacers = [
@@ -565,20 +878,28 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
     ];
 
     // Simulate each AI opponent
-    for (const opp of opponents) {
+    for (let idx = 0; idx < opponents.length; idx++) {
+      const opp = opponents[idx];
+
       if (isCountdownLocked) {
         // Idling on the starting grid
         opp.speed = 0.0;
         opp.isDrifting = false;
         opp.isBraking = false;
         opp.headingYaw = THREE.MathUtils.lerp(opp.headingYaw, 0.0, 0.2);
-        // Subtle engine rumble vibration
-        opp.chassis.position.y = Math.sin(performance.now() * 0.05 + opp.s * 10.0) * 0.00015;
+        opp.driftAngle = THREE.MathUtils.lerp(opp.driftAngle, 0.0, 0.2);
+        opp.bodyRoll = THREE.MathUtils.lerp(opp.bodyRoll, 0.0, 0.2);
+        opp.bodyPitch = THREE.MathUtils.lerp(opp.bodyPitch, 0.0, 0.2);
+        // Subtle idle engine vibration
+        opp.chassis.position.y = Math.sin(nowSec * 48.0 + opp.s * 10.0) * 0.00014;
+        opp.chassis.rotation.set(opp.bodyPitch, opp.driftAngle, opp.bodyRoll);
+        for (const plume of opp.flameCones) {
+          plume.visible = false;
+        }
+        opp.materials.taillight.emissiveIntensity = 1.4;
         syncOpponentPose(opp);
         continue;
       }
-
-      opp.chassis.position.y = 0;
 
       // F1 Grid Launch surge upon lights out!
       if (isRaceClockActive && !opp.launchBoostGiven) {
@@ -610,11 +931,13 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
 
       // Cornering speed governor
       if (isTightCorner) {
-        // Slow down smoothly into tight hairpin/corkscrew curves
-        const cornerFactor = THREE.MathUtils.clamp(1.0 - absCurvature * 0.28 * (2.0 - opp.profile.corneringSkill), 0.68, 0.95);
+        const cornerFactor = THREE.MathUtils.clamp(
+          1.0 - absCurvature * 0.28 * (2.0 - opp.profile.corneringSkill),
+          0.68,
+          0.95
+        );
         targetSpeed = baseCruiseSpeed * cornerFactor;
       } else if (frame.sector === 6) {
-        // Logitech G915 main straight: full throttle stretch
         targetSpeed = baseCruiseSpeed * 1.05;
       }
 
@@ -623,14 +946,12 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
         opp.boostActive = Math.max(0.0, opp.boostActive - clampedDt);
         targetSpeed = baseBoostSpeed;
       } else {
-        // Passive boost trickle charge
         opp.boostCharge = Math.min(1.0, opp.boostCharge + clampedDt * 0.08);
       }
 
       // -----------------------------------------------------------------------
       // COMPETITIVE AI: RACING LINE, DRAFTING & OVERTAKING
       // -----------------------------------------------------------------------
-      // Ideal apex line through corners
       let desiredLane = opp.profile.preferredLane;
       if (Math.abs(frame.curvature) > 0.30) {
         // Dive toward inside apex
@@ -641,12 +962,10 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       // Scan all other 3 karts ahead on the track
       let nearestDistAhead = Infinity;
       let carAhead = null;
-      let shouldOvertake = false;
-      let passDirection = 0;
 
       for (const other of allRacers) {
         if (other.id === opp.profile.id) continue;
-        let dS = ((other.s - opp.s) % totalLength + totalLength) % totalLength;
+        const dS = ((other.s - opp.s) % totalLength + totalLength) % totalLength;
         if (dS > 0 && dS < nearestDistAhead) {
           nearestDistAhead = dS;
           carAhead = other;
@@ -655,57 +974,47 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
 
       opp.isDrafting = false;
 
-      // If a car is within 55mm ahead
       if (carAhead && nearestDistAhead < 0.055) {
         const latDelta = opp.lateralOffset - carAhead.lateralOffset;
 
-        // 1. Slipstream Drafting if tucked in behind (within ±3mm laterally)
+        // 1. Slipstream Drafting if tucked in behind
         if (Math.abs(latDelta) < 0.0035 && nearestDistAhead > 0.016) {
           opp.isDrafting = true;
           opp.boostCharge = Math.min(1.0, opp.boostCharge + clampedDt * 0.45);
-          targetSpeed *= 1.12; // 12% slipstream speed surge
+          targetSpeed *= 1.12;
         }
 
-        // 2. Overtaking: if moving faster, steer around to pass!
-        if (opp.speed >= carAhead.speed * 0.96 && nearestDistAhead < 0.042) {
-          shouldOvertake = true;
-          // Dive to whichever side has more room
+        // 2. Overtaking: steer cleanly around slower car ahead
+        if (opp.speed >= carAhead.speed * 0.96 && nearestDistAhead < 0.044) {
           if (carAhead.lateralOffset > 0) {
-            // Car ahead is on right -> pass on left!
-            passDirection = -1;
-            desiredLane = THREE.MathUtils.clamp(carAhead.lateralOffset - 0.0055, -0.0075, 0.0075);
+            desiredLane = THREE.MathUtils.clamp(carAhead.lateralOffset - 0.0056, -0.0076, 0.0076);
           } else {
-            // Car ahead is on left -> pass on right!
-            passDirection = 1;
-            desiredLane = THREE.MathUtils.clamp(carAhead.lateralOffset + 0.0055, -0.0075, 0.0075);
+            desiredLane = THREE.MathUtils.clamp(carAhead.lateralOffset + 0.0056, -0.0076, 0.0076);
           }
 
-          // Trigger tactical boost to execute pass if available!
           if (opp.boostCharge > 0.45 && opp.boostActive <= 0 && Math.random() < 0.35) {
             opp.boostActive = 0.65;
             opp.boostCharge -= 0.40;
           }
         }
 
-        // 3. Anti-Clipping Brake: if right on tail (< 15mm) and cannot clear lane
-        if (nearestDistAhead < 0.015 && Math.abs(latDelta) < 0.003) {
-          targetSpeed = Math.min(targetSpeed, carAhead.speed * 0.95);
+        // 3. Anti-Clipping Bumper Match: brake smoothly if blocked directly behind
+        if (nearestDistAhead < 0.0145 && Math.abs(latDelta) < 0.0042) {
+          targetSpeed = Math.min(targetSpeed, carAhead.speed * 0.92);
         }
       }
 
-      // Wheel-to-Wheel bump separation: push karts apart if rubbing side-by-side
+      // Wheel-to-Wheel bump separation: push karts apart physically if rubbing side-by-side
       for (const other of allRacers) {
         if (other.id === opp.profile.id) continue;
         let dS = Math.abs(other.s - opp.s);
         if (dS > totalLength * 0.5) dS = totalLength - dS;
 
         if (dS < 0.018) {
-          // Within touching distance longitudinally
           const latDiff = opp.lateralOffset - other.lateralOffset;
           if (Math.abs(latDiff) < 0.0075) {
             const pushDir = Math.sign(latDiff) || (opp.profile.gridCol || 1);
             opp.lateralOffset += pushDir * 0.014 * clampedDt;
-            // Also nudge player if in contact
             if (other.isPlayer && playerSt) {
               playerSt.lateralOffset -= pushDir * 0.008 * clampedDt;
             }
@@ -713,21 +1022,34 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
         }
       }
 
-      // Steer toward desired lane
+      // Smooth front-wheel steering & heading rotation (no 2D sideways strafing!)
       opp.targetLateral = desiredLane;
       const latError = opp.targetLateral - opp.lateralOffset;
-      const steerP = THREE.MathUtils.clamp(latError * 34.0, -0.42, 0.42);
-      opp.steerSmooth = THREE.MathUtils.lerp(opp.steerSmooth, steerP, 1.0 - Math.exp(-12.0 * clampedDt));
-      opp.steerAngle = opp.steerSmooth;
+      const speedSteerScale = THREE.MathUtils.clamp(opp.speed / 0.08, 0.25, 1.0);
+      const steerDemand = THREE.MathUtils.clamp(latError * 48.0, -0.65, 0.65);
+      opp.steerSmooth = THREE.MathUtils.lerp(
+        opp.steerSmooth,
+        steerDemand,
+        1.0 - Math.exp(-11.0 * clampedDt)
+      );
 
-      // Update heading yaw toward steer
-      const targetYaw = THREE.MathUtils.clamp(-opp.steerSmooth * 0.16, -0.16, 0.16);
-      opp.headingYaw = THREE.MathUtils.lerp(opp.headingYaw, targetYaw, 1.0 - Math.exp(-14.0 * clampedDt));
+      // Nose points into the desired turn arc proportional to speed & steering
+      const targetYaw = THREE.MathUtils.clamp(-opp.steerSmooth * 0.28 * speedSteerScale, -0.26, 0.26);
+      opp.headingYaw = THREE.MathUtils.lerp(
+        opp.headingYaw,
+        targetYaw,
+        1.0 - Math.exp(-12.5 * clampedDt)
+      );
 
-      // Lateral motion
-      const latVel = opp.speed * (-Math.sin(opp.headingYaw)) + steerP * 0.022;
+      // Pure nose-driven 3D Ackermann lateral velocity (wheels follow nose heading)
+      const latVel = opp.speed * (-Math.sin(opp.headingYaw)) * 1.15;
+      opp.lateralVel = latVel;
       opp.lateralOffset += latVel * clampedDt;
-      opp.lateralOffset = THREE.MathUtils.clamp(opp.lateralOffset, -0.0080, 0.0080);
+      opp.lateralOffset = THREE.MathUtils.clamp(opp.lateralOffset, -0.0082, 0.0082);
+      opp.curbRumble =
+        Math.abs(opp.lateralOffset) > 0.0074
+          ? THREE.MathUtils.clamp((Math.abs(opp.lateralOffset) - 0.0074) / 0.0008, 0.0, 1.0)
+          : 0.0;
 
       // Longitudinal acceleration & braking
       const speedErr = targetSpeed - opp.speed;
@@ -735,12 +1057,49 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       const slopeFactor = -frame.slope * 0.18;
       opp.speed = Math.max(0.0, opp.speed + (accel + slopeFactor) * clampedDt);
 
-      // Detect braking & cornering drift for skid marks and tire smoke
+      // Detect braking & cornering drift for chassis physics, brake lights, skid marks & tire smoke
       opp.isBraking = accel < -0.22 && opp.speed > 0.042;
       const cornerSlip = Math.abs(opp.steerSmooth) * (opp.speed / 0.16);
-      opp.isDrifting = (cornerSlip > 0.18 && opp.speed > 0.08) || (Math.abs(frame.curvature) > 0.38 && opp.speed > 0.09);
+      opp.isDrifting =
+        (cornerSlip > 0.18 && opp.speed > 0.08) ||
+        (Math.abs(frame.curvature) > 0.38 && opp.speed > 0.09);
 
-      // Advance arc-length s along track
+      // Realistic 3D Drift Slip Angle, Cornering Body Roll & Braking/Accel Pitch
+      const driftDirection =
+        Math.abs(opp.steerSmooth) > 0.08
+          ? Math.sign(opp.steerSmooth)
+          : Math.sign(frame.curvature) || 1;
+      const targetDriftAngle = opp.isDrifting ? -driftDirection * 0.16 : 0.0;
+      opp.driftAngle = THREE.MathUtils.lerp(
+        opp.driftAngle,
+        targetDriftAngle,
+        1.0 - Math.exp(-10.0 * clampedDt)
+      );
+
+      // Front wheels turn into corner (+left / -right) with subtle drift counter-steer
+      const baseSteerRad = THREE.MathUtils.clamp(-opp.steerSmooth * 0.72, -0.45, 0.45);
+      opp.steerAngle = THREE.MathUtils.clamp(baseSteerRad - opp.driftAngle * 0.35, -0.48, 0.48);
+
+      // Chassis leans into lateral G-force (steer + track curvature)
+      const lateralG =
+        (opp.steerSmooth * 0.65 - frame.curvature * 0.18) *
+        THREE.MathUtils.clamp(opp.speed / 0.18, 0.0, 1.2);
+      const targetRoll = THREE.MathUtils.clamp(-lateralG * 0.11, -0.10, 0.10);
+      opp.bodyRoll = THREE.MathUtils.lerp(opp.bodyRoll, targetRoll, 1.0 - Math.exp(-11.0 * clampedDt));
+
+      // Chassis pitches nose-down under braking, nose-up under boost/hard acceleration
+      const targetPitch = opp.isBraking
+        ? 0.065
+        : opp.boostActive > 0
+          ? -0.055
+          : THREE.MathUtils.clamp(-accel * 0.09, -0.04, 0.05);
+      opp.bodyPitch = THREE.MathUtils.lerp(
+        opp.bodyPitch,
+        targetPitch,
+        1.0 - Math.exp(-10.0 * clampedDt)
+      );
+
+      // Advance arc-length s along 3D coaster spline
       const prevS = opp.s;
       const forwardProj = Math.max(0.0, Math.cos(opp.headingYaw));
       const ds = opp.speed * forwardProj * clampedDt;
@@ -762,15 +1121,49 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       }
 
       // -----------------------------------------------------------------------
-      // 3D POSE & WHEEL ROTATIONS
+      // 3D POSE, CHASSIS SUSPENSION, EXHAUST FLAMES & WHEEL ROTATIONS
       // -----------------------------------------------------------------------
       syncOpponentPose(opp);
 
-      // Rotate wheels & steer front pivots
+      const speedIdleBob =
+        opp.speed > 0.005 ? Math.sin(nowSec * 52.0 + idx * 2.1) * 0.00016 : 0.0;
+      opp.chassis.position.y = speedIdleBob;
+      opp.chassis.rotation.set(opp.bodyPitch, opp.driftAngle, opp.bodyRoll);
+
+      // Driver helmet leans slightly into corners
+      if (opp.driverHead) {
+        opp.driverHead.rotation.z = -opp.steerAngle * 0.35;
+        opp.driverHead.rotation.y = opp.steerAngle * 0.45;
+      }
+
+      // Brake-light flare when decelerating
+      opp.materials.taillight.emissiveIntensity = opp.isBraking ? 4.2 : 1.4;
+
+      // Twin exhaust flame plumes during turbo boost / slipstream surge
+      const showFlames = opp.boostActive > 0 && opp.speed > 0.05;
+      for (const pGroup of opp.flameCones) {
+        pGroup.visible = showFlames;
+        if (!showFlames) continue;
+        const pIdx = pGroup.userData.pipeIndex || 0;
+        const phase = pIdx * 1.85 + idx * 1.1;
+        const crackle =
+          0.82 +
+          0.18 * Math.sin(nowSec * 58.0 + phase) +
+          0.12 * Math.cos(nowSec * 93.0 - phase * 1.4);
+        const rScale = 0.96 + 0.08 * Math.sin(nowSec * 44.0 + phase);
+        const zScale = Math.max(0.55, 0.88 + 0.28 * crackle);
+        pGroup.scale.set(rScale, rScale, zScale);
+        if (pGroup.userData.jetMat) {
+          pGroup.userData.jetMat.uniforms.uTime.value = nowSec;
+          pGroup.userData.jetMat.uniforms.uIntensity.value = Math.min(1.35, 0.92 * crackle);
+        }
+      }
+
+      // Steer dedicated front pivots (Y) and spin all 4 wheels cleanly (X)
       for (const pivot of opp.frontPivots) {
         pivot.rotation.y = opp.steerAngle;
       }
-      const wheelSpin = (opp.speed * clampedDt) / 0.0022;
+      const wheelSpin = (opp.speed * clampedDt) / 0.0020;
       for (const w of opp.wheelMeshes) {
         w.rotation.x += wheelSpin;
       }
@@ -815,10 +1208,8 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       })),
     ];
 
-    // Compute progress score: completed laps + arc progress
     for (const r of list) {
       if (r.finished) {
-        // Finished cars ranked by their total finish time
         r.score = 10000.0 - r.totalTime;
       } else {
         r.score = (r.lapCount - 1) * totalLength + r.s;
@@ -835,11 +1226,10 @@ export function createNpcOpponentSystem({ scene, splineData, startFinishArc }) {
       r.rank = i + 1;
       if (r.isPlayer) playerRank = i + 1;
 
-      // Gap calculation in seconds
       if (i === 0) {
         r.gapStr = 'LEADER';
       } else {
-        const distBehindLeader = (leader.score - r.score);
+        const distBehindLeader = leader.score - r.score;
         const refSpeed = Math.max(0.12, r.speed);
         const secBehind = distBehindLeader / refSpeed;
         r.gapStr = `+${secBehind.toFixed(1)}s`;
