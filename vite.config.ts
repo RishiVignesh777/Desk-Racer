@@ -13,7 +13,6 @@ const GLB_FILES = [
 function fetchGstaticModelsOnBuild(): Plugin {
   let outDir = 'dist';
   return {
-    base: '/Desk-Racer/',
     name: 'fetch-gstatic-models-on-build',
     apply: 'build',
     configResolved(config) {
@@ -61,6 +60,7 @@ const gstaticModelsProxy = {
 };
 
 export default defineConfig({
+  base: '/Desk-Racer/',
   plugins: [fetchGstaticModelsOnBuild()],
   server: {
     port: 3000,
