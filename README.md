@@ -35,3 +35,6 @@ Desk-Racer/
 ├── style.css        # or css/
 ├── script.js        # or js/
 └── assets/          # sprites, audio, fonts (if applicable)
+
+git clone [https://github.com/rishivignesh777/Desk-Racer.git](https://github.com/rishivignesh777/Desk-Racer.git)
+cd Desk-Racer
