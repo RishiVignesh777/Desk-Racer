@@ -84,7 +84,8 @@ function computeCrispRegimeWeights(f0) {
  * @return {!Object}
  */
 export function createDeskRacerHybridAudio(options = {}) {
-  const baseUrl = (options.baseUrl || '/assets/audio').replace(/\/$/, '');
+  const appBase = (import.meta.env?.BASE_URL || './').replace(/\/?$/, '/');
+  const baseUrl = (options.baseUrl || `${appBase}assets/audio`).replace(/\/$/, '');
   const masterVolume = options.masterVolume ?? 0.28;
   const cacheBust = options.cacheBust || 'v=8';
 

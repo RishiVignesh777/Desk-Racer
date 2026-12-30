@@ -60,7 +60,7 @@ const gstaticModelsProxy = {
 };
 
 export default defineConfig({
-  base: '/Desk-Racer/',
+  base: process.env.VITE_BASE_PATH || './',
   plugins: [fetchGstaticModelsOnBuild()],
   server: {
     port: 3000,

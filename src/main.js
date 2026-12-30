@@ -212,9 +212,10 @@ async function initApp() {
   // -------------------------------------------------------------------------
   // 2. FETCH MANIFEST & 720-SAMPLE C2 PERIODIC TRACK SPLINE JSON
   // -------------------------------------------------------------------------
+  const APP_BASE = (import.meta.env?.BASE_URL || './').replace(/\/?$/, '/');
   const [manifestRes, splineRes] = await Promise.all([
-    fetch('/assets/data/desk_manifest.json'),
-    fetch('/assets/data/track_spline.json'),
+    fetch(`${APP_BASE}assets/data/desk_manifest.json`),
+    fetch(`${APP_BASE}assets/data/track_spline.json`),
   ]);
   const manifest = await manifestRes.json();
   const splineData = await splineRes.json();
@@ -701,8 +702,8 @@ async function initApp() {
   }
 
   const REMOTE_GLB_BASE_URL = 'https://www.gstatic.com/aistudio/starter-apps/desk-racer/models';
-  const PROXY_GLB_BASE_URL = '/api/gstatic-models';
-  const ASSETS_GLB_BASE_URL = '/assets/models';
+  const PROXY_GLB_BASE_URL = `${APP_BASE}api/gstatic-models`;
+  const ASSETS_GLB_BASE_URL = `${APP_BASE}assets/models`;
 
   function tryLoadGlbAsset(fileName, key, onLoaded) {
     if (loadedGlbStatus[key] || loadingGlbInProgress[key]) return;

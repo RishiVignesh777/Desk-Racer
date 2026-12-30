@@ -41,49 +41,50 @@ function upgradeRoomTextureIfPresent(targetTex, urls, isSRGB = true) {
 
 function triggerRoomTextureUpgrades(texSet) {
   if (!texSet || roomExternalUpgraded) return;
+  const appBase = (import.meta.env?.BASE_URL || './').replace(/\/?$/, '/');
   roomExternalUpgraded = true;
   upgradeRoomTextureIfPresent(
     texSet.gemini4CandleLabelTex,
     [
-      '/assets/textures/gemini_4_candle_label_2k.png?v=5.5',
-      '/assets/textures/gemini_4_candle_label_2k.png?v=5.4',
-      '/assets/textures/gemini_4_candle_label_2k.png',
+      `${appBase}assets/textures/gemini_4_candle_label_2k.png?v=5.5`,
+      `${appBase}assets/textures/gemini_4_candle_label_2k.png?v=5.4`,
+      `${appBase}assets/textures/gemini_4_candle_label_2k.png`,
     ],
     true
   );
   upgradeRoomTextureIfPresent(
     texSet.carpetAlbedoTex,
     [
-      '/assets/textures/room_carpet_2k.png?v=5.5',
-      '/assets/textures/room_carpet_2k.png?v=5.4',
-      '/assets/textures/room_carpet_2k.png',
+      `${appBase}assets/textures/room_carpet_2k.png?v=5.5`,
+      `${appBase}assets/textures/room_carpet_2k.png?v=5.4`,
+      `${appBase}assets/textures/room_carpet_2k.png`,
     ],
     true
   );
   upgradeRoomTextureIfPresent(
     texSet.carpetNormalTex,
     [
-      '/assets/textures/room_carpet_normal_2k.png?v=5.5',
-      '/assets/textures/room_carpet_normal_2k.png?v=5.4',
-      '/assets/textures/room_carpet_normal_2k.png',
+      `${appBase}assets/textures/room_carpet_normal_2k.png?v=5.5`,
+      `${appBase}assets/textures/room_carpet_normal_2k.png?v=5.4`,
+      `${appBase}assets/textures/room_carpet_normal_2k.png`,
     ],
     false
   );
   upgradeRoomTextureIfPresent(
     texSet.darkWalnutTex,
     [
-      '/assets/textures/room_walnut_wood_2k.png?v=5.5',
-      '/assets/textures/room_walnut_wood_2k.png?v=5.4',
-      '/assets/textures/room_walnut_wood_2k.png',
+      `${appBase}assets/textures/room_walnut_wood_2k.png?v=5.5`,
+      `${appBase}assets/textures/room_walnut_wood_2k.png?v=5.4`,
+      `${appBase}assets/textures/room_walnut_wood_2k.png`,
     ],
     true
   );
   upgradeRoomTextureIfPresent(
     texSet.windowCityFacadeTex,
     [
-      '/assets/textures/window_city_facade_2k.png?v=5.5',
-      '/assets/textures/window_city_facade_2k.png?v=5.4',
-      '/assets/textures/window_city_facade_2k.png',
+      `${appBase}assets/textures/window_city_facade_2k.png?v=5.5`,
+      `${appBase}assets/textures/window_city_facade_2k.png?v=5.4`,
+      `${appBase}assets/textures/window_city_facade_2k.png`,
     ],
     true
   );

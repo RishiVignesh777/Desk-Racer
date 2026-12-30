@@ -52,26 +52,27 @@ function upgradeDeskTextureIfPresent(targetTex, urls, isSRGB = false) {
  */
 function getDeskV4PBRTextures(upgradeExternal = false) {
   if (cachedDeskV4Textures) {
+    const appBase = (import.meta.env?.BASE_URL || './').replace(/\/?$/, '/');
     if (upgradeExternal && !deskExternalUpgraded) {
       deskExternalUpgraded = true;
       upgradeDeskTextureIfPresent(
         cachedDeskV4Textures.oakWoodAlbedoTex,
-        ['/assets/textures/oak_wood_2k.png?v=5.3', '/assets/textures/oak_wood_4k.png?v=5.3'],
+        [`${appBase}assets/textures/oak_wood_2k.png?v=5.3`, `${appBase}assets/textures/oak_wood_4k.png?v=5.3`],
         true
       );
       upgradeDeskTextureIfPresent(
         cachedDeskV4Textures.oakWoodNormalTex,
-        ['/assets/textures/oak_wood_normal_2k.png?v=5.3', '/assets/textures/oak_wood_normal.png?v=5.3'],
+        [`${appBase}assets/textures/oak_wood_normal_2k.png?v=5.3`, `${appBase}assets/textures/oak_wood_normal.png?v=5.3`],
         false
       );
       upgradeDeskTextureIfPresent(
         cachedDeskV4Textures.oakWoodRoughnessTex,
-        ['/assets/textures/oak_wood_roughness_2k.png?v=5.3', '/assets/textures/oak_wood_roughness.png?v=5.3'],
+        [`${appBase}assets/textures/oak_wood_roughness_2k.png?v=5.3`, `${appBase}assets/textures/oak_wood_roughness.png?v=5.3`],
         false
       );
-      upgradeDeskTextureIfPresent(cachedDeskV4Textures.micFoamAlbedoTex, '/assets/textures/mic_foam_v4_albedo_2k.png?v=5.2', true);
-      upgradeDeskTextureIfPresent(cachedDeskV4Textures.micFoamNormalTex, '/assets/textures/mic_foam_v4_normal_2k.png?v=5.2', false);
-      upgradeDeskTextureIfPresent(cachedDeskV4Textures.micFoamRoughnessTex, '/assets/textures/mic_foam_v4_roughness_2k.png?v=5.2', false);
+      upgradeDeskTextureIfPresent(cachedDeskV4Textures.micFoamAlbedoTex, `${appBase}assets/textures/mic_foam_v4_albedo_2k.png?v=5.2`, true);
+      upgradeDeskTextureIfPresent(cachedDeskV4Textures.micFoamNormalTex, `${appBase}assets/textures/mic_foam_v4_normal_2k.png?v=5.2`, false);
+      upgradeDeskTextureIfPresent(cachedDeskV4Textures.micFoamRoughnessTex, `${appBase}assets/textures/mic_foam_v4_roughness_2k.png?v=5.2`, false);
     }
     return cachedDeskV4Textures;
   }
@@ -225,25 +226,26 @@ function getDeskV4PBRTextures(upgradeExternal = false) {
   micFoamRoughnessTex.anisotropy = 8;
 
   if (upgradeExternal) {
+    const appBase = (import.meta.env?.BASE_URL || './').replace(/\/?$/, '/');
     deskExternalUpgraded = true;
     upgradeDeskTextureIfPresent(
       oakWoodAlbedoTex,
-      ['/assets/textures/oak_wood_2k.png?v=5.3', '/assets/textures/oak_wood_4k.png?v=5.3'],
+      [`${appBase}assets/textures/oak_wood_2k.png?v=5.3`, `${appBase}assets/textures/oak_wood_4k.png?v=5.3`],
       true
     );
     upgradeDeskTextureIfPresent(
       oakWoodNormalTex,
-      ['/assets/textures/oak_wood_normal_2k.png?v=5.3', '/assets/textures/oak_wood_normal.png?v=5.3'],
+      [`${appBase}assets/textures/oak_wood_normal_2k.png?v=5.3`, `${appBase}assets/textures/oak_wood_normal.png?v=5.3`],
       false
     );
     upgradeDeskTextureIfPresent(
       oakWoodRoughnessTex,
-      ['/assets/textures/oak_wood_roughness_2k.png?v=5.3', '/assets/textures/oak_wood_roughness.png?v=5.3'],
+      [`${appBase}assets/textures/oak_wood_roughness_2k.png?v=5.3`, `${appBase}assets/textures/oak_wood_roughness.png?v=5.3`],
       false
     );
-    upgradeDeskTextureIfPresent(micFoamAlbedoTex, '/assets/textures/mic_foam_v4_albedo_2k.png?v=5.2', true);
-    upgradeDeskTextureIfPresent(micFoamNormalTex, '/assets/textures/mic_foam_v4_normal_2k.png?v=5.2', false);
-    upgradeDeskTextureIfPresent(micFoamRoughnessTex, '/assets/textures/mic_foam_v4_roughness_2k.png?v=5.2', false);
+    upgradeDeskTextureIfPresent(micFoamAlbedoTex, `${appBase}assets/textures/mic_foam_v4_albedo_2k.png?v=5.2`, true);
+    upgradeDeskTextureIfPresent(micFoamNormalTex, `${appBase}assets/textures/mic_foam_v4_normal_2k.png?v=5.2`, false);
+    upgradeDeskTextureIfPresent(micFoamRoughnessTex, `${appBase}assets/textures/mic_foam_v4_roughness_2k.png?v=5.2`, false);
   }
 
   cachedDeskV4Textures = {
