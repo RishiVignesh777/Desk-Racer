@@ -38,3 +38,5 @@ Desk-Racer/
 
 git clone [https://github.com/rishivignesh777/Desk-Racer.git](https://github.com/rishivignesh777/Desk-Racer.git)
 cd Desk-Racer
+
+npx serve .
